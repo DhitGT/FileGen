@@ -1,5 +1,8 @@
 import { open, readFile } from 'node:fs/promises'
 import { expect, test, type Page } from '@playwright/test'
+import { unzipSync } from 'fflate'
+
+const automaticFilename = (extension: string) => new RegExp(`^dummy-file-[a-f0-9]{8}-[a-f0-9]{4}\\.${extension.toLowerCase()}$`)
 
 async function select(page: Page, label: string, option: string) {
   await page.getByRole('combobox', { name: label, exact: true }).click()
@@ -18,6 +21,136 @@ async function configure(page: Page, category?: string) {
   else await page.getByRole('button', { name: 'Buka HP', exact: true }).click()
   await phone.getByRole('button', { name: 'Pesan file', exact: true }).click()
   if (category) await phone.getByRole('button', { name: category, exact: true }).click()
+}
+
+async function configurePackage(page: Page) {
+  await expect(page.getByRole('region', { name: 'Peta kantor interaktif' })).toBeVisible()
+  const phone = page.locator('#boss-phone')
+  if (await phone.isVisible()) await phone.getByRole('button', { name: 'Layar utama HP' }).click()
+  else await page.getByRole('button', { name: 'Buka HP', exact: true }).click()
+  await phone.getByRole('button', { name: 'Paket', exact: true }).click()
+}
+
+async function downloadPackage(page: Page) {
+  await page.getByRole('button', { name: 'Buat ZIP', exact: true }).click()
+  await expect(page.locator('#boss-phone').getByText('ZIP siap', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Buka Storage', exact: true }).click()
+  const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('link', { name: 'Unduh ZIP' }).click()])
+  const bytes = await readFile((await download.path())!)
+  return { name: download.suggestedFilename(), entries: unzipSync(bytes) }
+}
+
+test('downloads a custom mixed ZIP with exact raw sizes and fresh names on repeat', async ({ page }) => {
+  await page.goto('/')
+  await configurePackage(page)
+  await select(page, 'Format', 'Kustom')
+  await page.getByLabel('Ekstensi', { exact: true }).fill('fixture')
+  await page.getByLabel('Ukuran per file', { exact: true }).fill('123')
+  await select(page, 'Satuan', 'B')
+  await page.getByLabel('Jumlah file', { exact: true }).fill('2')
+  await page.getByRole('button', { name: 'Tambah item', exact: true }).click()
+  await page.getByRole('region', { name: 'Item 2' }).getByRole('combobox', { name: 'Kategori', exact: true }).click()
+  await page.getByRole('option', { name: 'Dokumen', exact: true }).click()
+  await page.getByLabel('Jumlah karakter', { exact: true }).fill('53')
+
+  const first = await downloadPackage(page)
+  await expect(page.getByRole('list', { name: 'Daftar file dalam ZIP' }).getByRole('listitem')).toHaveCount(3)
+  expect(first.name).toMatch(/^paket-[a-f0-9-]+\.zip$/)
+  expect(Object.entries(first.entries).map(([name, bytes]) => [name.split('.').at(-1), bytes.length]))
+    .toEqual([['fixture', 123], ['fixture', 123], ['txt', 53]])
+  await configurePackage(page)
+  const second = await downloadPackage(page)
+  expect(second.name).not.toBe(first.name)
+  expect(Object.keys(second.entries).some(name => name in first.entries)).toBe(false)
+})
+
+test('video package supports a chosen extension, custom dimensions and random settings', async ({ page }) => {
+  await page.goto('/')
+  await configurePackage(page)
+  await select(page, 'Template paket', 'Khusus video')
+  await expect(page.getByText('Memeriksa encoder video di browser…')).toBeHidden()
+  await select(page, 'Pilihan format', 'Pilih satu format')
+  await select(page, 'Format', 'WebM')
+  await page.getByLabel('Durasi (detik)', { exact: true }).fill('0.25')
+  await page.getByLabel('Lebar (px)', { exact: true }).fill('160')
+  await page.getByLabel('Tinggi (px)', { exact: true }).fill('90')
+  const { entries } = await downloadPackage(page)
+  expect(Object.keys(entries)).toEqual([expect.stringMatching(/\.webm$/)])
+  expect(Buffer.from(Object.values(entries)[0]!.slice(0, 4)).toString('hex')).toBe('1a45dfa3')
+  await configurePackage(page)
+  await select(page, 'Pilihan format', 'Format acak')
+  await page.getByRole('switch', { name: 'Acak ukuran' }).click()
+  await expect(page.getByLabel('Lebar (px)', { exact: true })).toHaveCount(0)
+  await page.getByLabel('Jumlah file', { exact: true }).fill('2')
+  const random = await downloadPackage(page)
+  expect(Object.keys(random.entries)).toEqual([expect.stringMatching(/\.(webm|mp4)$/), expect.stringMatching(/\.(webm|mp4)$/)])
+})
+
+test('all-category template exports all supported formats', async ({ page }) => {
+  await page.goto('/')
+  await configurePackage(page)
+  await select(page, 'Template paket', 'Semua kategori')
+  const { entries } = await downloadPackage(page)
+  const extensions = Object.keys(entries).map(name => name.split('.').at(-1))
+  expect(extensions).toEqual(expect.arrayContaining(['bin', 'dat', 'wav', 'aiff', 'webm', 'svg', 'png', 'txt', 'docx', 'csv', 'sql']))
+  expect(Object.keys(entries).filter(name => name.endsWith('.wav'))).toHaveLength(2)
+})
+
+test('generates a fresh automatic name for repeated single file jobs', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByRole('region', { name: 'Peta kantor interaktif' })).toBeVisible()
+  await configure(page)
+  await page.getByLabel('Ukuran presisi').fill('1')
+  await select(page, 'Satuan ukuran', 'B')
+  const first = await (await create(page)).getAttribute('download')
+  await configure(page)
+  const second = await (await create(page)).getAttribute('download')
+  expect(first).toMatch(automaticFilename('bin'))
+  expect(second).toMatch(automaticFilename('bin'))
+  expect(second).not.toBe(first)
+})
+
+for (const { format, codec, signature, offset } of [
+  { format: 'WebM', codec: 'VP8', signature: '1a45dfa3', offset: 0 },
+  { format: 'MP4', codec: 'H.264', signature: '66747970', offset: 4 },
+]) {
+  test(`creates, plays and downloads a dummy ${format} video`, async ({ page }) => {
+    await page.goto('/')
+    await expect(page.getByRole('region', { name: 'Peta kantor interaktif' })).toBeVisible()
+    await configure(page, 'Video')
+    await expect(page.getByText('Memeriksa encoder video di browser…')).toBeHidden()
+    await page.getByRole('combobox', { name: 'Format', exact: true }).click()
+    const unavailable = page.getByRole('option', { name: `${format} · tidak tersedia`, exact: true })
+    if (format === 'MP4') test.skip(await unavailable.count() > 0, 'Browser ini tidak menyediakan encoder H.264.')
+    await page.getByRole('option', { name: format, exact: true }).click()
+    await select(page, 'Konten', 'Kotak bergerak')
+    await page.getByLabel('Durasi video (detik)', { exact: true }).fill('1.3')
+    await page.getByLabel('Lebar (px)', { exact: true }).fill('320')
+    await page.getByLabel('Tinggi (px)', { exact: true }).fill('180')
+    await select(page, 'Frame per detik', '15 FPS')
+
+    const link = await create(page)
+    const video = page.getByLabel('Pratinjau video', { exact: true })
+    await expect.poll(() => video.evaluate((element: HTMLVideoElement) => [element.videoWidth, element.videoHeight])).toEqual([320, 180])
+    expect(await video.evaluate((element: HTMLVideoElement) => element.duration)).toBeCloseTo(20 / 15, 2)
+    await expect(page.getByText(codec, { exact: true })).toBeVisible()
+    await video.evaluate(async (element: HTMLVideoElement) => {
+      element.muted = true
+      await element.play()
+    })
+    await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime)).toBeGreaterThan(.1)
+
+    const [download] = await Promise.all([page.waitForEvent('download'), link.click()])
+    expect(download.suggestedFilename()).toMatch(automaticFilename(format))
+    const file = await open(await download.path(), 'r')
+    try {
+      const head = Buffer.alloc(4)
+      await file.read(head, 0, head.length, offset)
+      expect(head.toString('hex')).toBe(signature)
+    } finally {
+      await file.close()
+    }
+  })
 }
 
 test('lists six CCTV feeds in one scrollable column and tracks staff separately from the main camera', async ({ page }) => {
@@ -175,6 +308,23 @@ test('desktop generates exact raw bytes and verifies the download', async ({ pag
   expect(errors).toEqual([])
 })
 
+test('keeps the entered audio duration when switching units', async ({ page }) => {
+  await page.goto('/')
+  await configure(page, 'Audio')
+  await expect(page.getByLabel('Durasi (detik)')).toHaveValue('5')
+  await select(page, 'Satuan durasi', 'Jam')
+  await expect(page.getByLabel('Durasi (jam)')).toHaveValue('5')
+  await select(page, 'Satuan durasi', 'Menit')
+  const duration = page.getByLabel('Durasi (menit)')
+  await expect(duration).toHaveValue('5')
+  await select(page, 'Satuan durasi', 'Detik')
+  await page.getByLabel('Durasi (detik)').fill('0.025')
+  await select(page, 'Satuan durasi', 'Menit')
+  await expect(duration).toHaveValue('0.025')
+  await create(page)
+  await expect.poll(() => page.locator('audio').evaluate((audio: HTMLAudioElement) => audio.duration)).toBe(1.5)
+})
+
 test('mobile verifies audio and supports PNG, TXT and CSV with reduced motion', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 800 })
   await page.emulateMedia({ reducedMotion: 'reduce' })
@@ -257,7 +407,7 @@ test('creates and downloads a 3,000-second stereo WAV through browser storage', 
     page.waitForEvent('download'),
     page.getByRole('link', { name: 'Unduh file' }).click(),
   ])
-  expect(download.suggestedFilename()).toBe('dummy-file.wav')
+  expect(download.suggestedFilename()).toMatch(automaticFilename('wav'))
   const file = await open((await download.path())!)
   try {
     const header = Buffer.alloc(44)
@@ -282,7 +432,7 @@ test('extra raster and vector encoders make decodable previews and rich formats 
     if (format !== 'GIF') await configure(page)
     await select(page, 'Format', format)
     await create(page)
-    await expect(page.getByText(`dummy-file.${format.toLowerCase()}`, { exact: true }).last()).toBeVisible()
+    await expect(page.getByText(automaticFilename(format)).last()).toBeVisible()
     await expect.poll(() => page.getByRole('img', { name: 'Pratinjau gambar hasil generator' }).evaluate((element: HTMLImageElement) => element.naturalWidth)).toBe(63)
   }
   await configure(page, 'Dokumen')
@@ -290,7 +440,7 @@ test('extra raster and vector encoders make decodable previews and rich formats 
     if (format !== 'PDF') await configure(page)
     await select(page, 'Format', format)
     const link = await create(page)
-    await expect(link).toHaveAttribute('download', `dummy-file.${format.toLowerCase()}`)
+    await expect(link).toHaveAttribute('download', automaticFilename(format))
   }
 })
 

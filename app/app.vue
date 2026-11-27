@@ -1,36 +1,46 @@
 ﻿<script setup lang="ts">
-import { byteLabel, catalog, defaults, estimate, filename, mimeTypes, nativeImages, needsDisk, patterns, units, validate, type Category, type Stage } from './lib/generation'
+import { automaticName, byteLabel, catalog, defaults, estimate, filename, mimeTypes, nativeImages, needsDisk, patterns, units, validate, videoFormats, videoLimits, videoRates, type Category, type Stage } from './lib/generation'
+import { createPackageDraft, type PackageRequest } from './lib/package'
 import { stations } from './lib/office'
 import type { PhoneApp } from './components/OfficePhone.vue'
 import { id as locale } from '@nuxt/ui/locale'
 
-const settings = reactive({ ...defaults })
+const settings = reactive({ ...defaults, name: '' })
+const nextFileName = ref(defaults.name)
+const singleFile = computed(() => ({ ...settings, name: settings.name.trim() ? settings.name : nextFileName.value }))
+const packageDraft = ref(createPackageDraft())
 const categoryKeys = Object.keys(catalog) as Category[]
 const { job, busy, resultUrl, start, cancel, subscribe, keepDownload } = useGenerationJob()
 const advanced = ref(false)
 const paused = ref(false)
 const particles = ref(true)
 const capabilities = shallowRef(new Set<string>())
+const videoCapabilities = shallowRef<string[]>()
+let checkingVideo = false
 const checked = ref(false)
 const hydrated = ref(false)
 const ready = ref(true)
 const diskReady = ref(false)
 const durationUnits = { Detik: 1, Menit: 60, Jam: 3600 }
 const durationUnit = ref<keyof typeof durationUnits>('Detik')
-const durationInput = computed({
-  get: () => settings.duration / durationUnits[durationUnit.value],
-  set: value => { settings.duration = Number(value) * durationUnits[durationUnit.value] },
-})
+const durationAmount = ref<number | string>(settings.duration)
+watch([durationAmount, durationUnit], ([amount, unit]) => {
+  settings.duration = Number(amount) * durationUnits[unit]
+}, { flush: 'sync' })
 const category = computed(() => catalog[settings.category])
-const unsupportedImage = (format: string) => checked.value && settings.category === 'image' && !capabilities.value.has(format)
+const unsupportedFormat = (format: string) => settings.category === 'video'
+  ? videoCapabilities.value !== undefined && !videoCapabilities.value.includes(format)
+  : checked.value && settings.category === 'image' && !capabilities.value.has(format)
 const formatItems = computed(() => category.value.formats.map(format => ({
-  label: format + (unsupportedImage(format) ? ' · tidak tersedia' : ''),
+  label: format + (unsupportedFormat(format) ? ' · tidak tersedia' : ''),
   value: format,
-  disabled: unsupportedImage(format),
+  disabled: unsupportedFormat(format),
 })))
 const knownSize = computed(() => estimate(settings))
-const error = computed(() => validate(settings)
-  || (unsupportedImage(settings.format) ? 'Pilih encoder gambar yang didukung browser ini.' : null)
+const error = computed(() => validate(singleFile.value)
+  || (settings.category === 'video' && videoCapabilities.value === undefined ? 'Memeriksa encoder video di browser…' : null)
+  || (settings.category === 'video' && videoCapabilities.value?.length === 0 ? 'Browser ini tidak menyediakan encoder WebM atau MP4.' : null)
+  || (unsupportedFormat(settings.format) ? 'Pilih format yang encoder-nya tersedia di browser ini.' : null)
   || (!ready.value ? 'Buka aplikasi melalui HTTPS atau localhost agar worker tersedia.' : null)
   || (hydrated.value && needsDisk(settings) && !diskReady.value ? 'File ini membutuhkan penyimpanan browser (OPFS). Gunakan browser yang mendukung fitur itu atau kurangi ukuran.' : null))
 const states: Record<Stage, { label: string, info: string }> = {
@@ -43,7 +53,15 @@ const states: Record<Stage, { label: string, info: string }> = {
   failed: { label: 'Gagal', info: 'File tidak berhasil dibuat.' },
   cancelled: { label: 'Dibatalkan', info: 'File sementara dibersihkan di latar belakang.' },
 }
-const status = computed(() => states[job.value.stage])
+const packageStates: Partial<typeof states> = {
+  validating: { label: 'Memvalidasi', info: 'Mochi memeriksa isi paket.' },
+  generating: { label: 'Membuat isi paket', info: 'File sedang dibuat dan diverifikasi.' },
+  encoding: { label: 'Mengemas ZIP', info: 'Arsip ZIP sedang diselesaikan.' },
+  verifying: { label: 'Memverifikasi ZIP', info: 'Daftar isi arsip diperiksa.' },
+  completed: { label: 'ZIP siap', info: 'Paket siap diunduh dari Storage.' },
+  failed: { label: 'Gagal', info: 'Paket tidak berhasil dibuat.' },
+}
+const status = computed(() => (job.value.package && packageStates[job.value.stage]) || states[job.value.stage])
 const reachedStages = shallowRef<Stage[]>([])
 watch(job, (next, previous) => {
   if (next.id !== previous.id) reachedStages.value = []
@@ -66,7 +84,7 @@ function updatePhoneMode() {
   if (!compact.value) phoneOpen.value = false
 }
 function openApp(next: PhoneApp) {
-  screen.value = next === 'order' && busy.value ? 'progress' : next
+  screen.value = (next === 'order' || next === 'package') && busy.value ? 'progress' : next
   phoneOpen.value = compact.value
   void nextTick(() => phone.value?.focusScreen())
 }
@@ -96,7 +114,28 @@ function navigatePhone(next: PhoneApp) {
 
 function submit() {
   if (error.value || busy.value) return
-  void start(settings)
+  void start(singleFile.value)
+  if (!settings.name.trim()) nextFileName.value = automaticName(defaults.name)
+  openApp('progress')
+}
+
+const packageUses = (category: Category) => packageDraft.value.preset === 'all' || packageDraft.value.preset === category
+  || packageDraft.value.preset === 'custom' && packageDraft.value.rows.some(row => row.category === category)
+const packageFormatSupported = (category: Category, format: string) => {
+  if (category === 'image') return !checked.value || capabilities.value.has(format)
+  if (category === 'video') return videoCapabilities.value?.includes(format) ?? true
+  return true
+}
+const packageUnavailable = computed(() => {
+  if (!ready.value) return 'Buka aplikasi melalui HTTPS atau localhost agar worker tersedia.'
+  if (packageUses('video') && videoCapabilities.value === undefined) return 'Memeriksa encoder video di browser…'
+  if (packageUses('image') && !checked.value) return 'Memeriksa encoder gambar di browser…'
+  return null
+})
+watch(() => screen.value === 'package' && packageUses('video'), needed => { if (needed) void checkVideoFormats() })
+function submitPackage(request: PackageRequest) {
+  if (!hydrated.value || packageUnavailable.value || busy.value) return
+  void start(request)
   openApp('progress')
 }
 
@@ -115,14 +154,32 @@ watch([paused, particles], () => {
 })
 onBeforeUnmount(() => phoneMedia?.removeEventListener('change', updatePhoneMode))
 
+async function checkVideoFormats() {
+  if (checkingVideo || videoCapabilities.value) return
+  checkingVideo = true
+  try {
+    const { supportsVideo } = await import('./lib/video')
+    const supported = await Promise.all(videoFormats.map(format => supportsVideo(defaults, format)))
+    videoCapabilities.value = videoFormats.filter((_, index) => supported[index])
+    if (settings.category === 'video' && unsupportedFormat(settings.format) && videoCapabilities.value[0]) {
+      settings.format = videoCapabilities.value[0]
+    }
+  } catch {
+    videoCapabilities.value = []
+  } finally {
+    checkingVideo = false
+  }
+}
+
 function select(next: Category) {
   if (busy.value || next === settings.category) return
   settings.category = next
   settings.format = next === 'image' && checked.value
     ? catalog.image.formats.find(format => capabilities.value.has(format)) ?? 'PNG'
-    : catalog[next].formats[0]!
+    : (next === 'video' ? videoCapabilities.value?.[0] : undefined) ?? catalog[next].formats[0]!
   settings.pattern = patterns[next][0]!
   advanced.value = false
+  if (next === 'video') void checkVideoFormats()
 }
 onMounted(async () => {
   phoneMedia = matchMedia('(max-width: 1099px)')
@@ -134,6 +191,7 @@ onMounted(async () => {
     if (typeof preference?.particles === 'boolean') particles.value = preference.particles
   } catch { /* Keep the defaults when preferences cannot be read. */ }
   ready.value = Boolean(globalThis.isSecureContext && typeof Worker !== 'undefined')
+  if (ready.value) nextFileName.value = automaticName(defaults.name)
   diskReady.value = typeof navigator.storage?.getDirectory === 'function'
   hydrated.value = true
   const available = new Set(['SVG'])
@@ -218,8 +276,8 @@ onMounted(async () => {
               <UFormField label="Konten" name="pattern">
                 <USelect v-model="settings.pattern" :items="patterns[settings.category]" class="control" :disabled="busy" />
               </UFormField>
-              <UFormField label="Nama file" name="filename" class="full">
-                <UInput v-model="settings.name" class="control" placeholder="dummy-file" maxlength="96" icon="i-lucide-file" />
+              <UFormField label="Nama file" name="filename" class="full" description="Kosongkan untuk membuat nama baru setiap kali.">
+                <UInput v-model="settings.name" class="control" :placeholder="nextFileName" maxlength="96" icon="i-lucide-file" />
               </UFormField>
               <template v-if="settings.category === 'binary'">
                 <UFormField label="Ukuran presisi" name="amount" :class="settings.format !== 'Kustom' && 'full'">
@@ -238,12 +296,29 @@ onMounted(async () => {
               <template v-else-if="settings.category === 'audio'">
                 <UFormField :label="'Durasi (' + durationUnit.toLowerCase() + ')'" name="duration">
                   <div class="size-inputs">
-                    <UInput v-model.number="durationInput" type="number" :min="0.01 / durationUnits[durationUnit]" step="any" class="control" />
+                    <UInput v-model.number="durationAmount" type="number" :min="0.01 / durationUnits[durationUnit]" step="any" class="control" />
                     <USelect v-model="durationUnit" :items="Object.keys(durationUnits)" aria-label="Satuan durasi" :disabled="busy" />
                   </div>
                 </UFormField>
                 <UFormField label="Kanal" name="channels">
                   <USelect v-model="settings.channels" :items="[{ label: 'Mono', value: 1 }, { label: 'Stereo', value: 2 }]" class="control" :disabled="busy" />
+                </UFormField>
+              </template>
+              <template v-else-if="settings.category === 'video'">
+                <UFormField label="Durasi video (detik)" name="videoDuration">
+                  <UInput v-model.number="settings.videoDuration" type="number" min="0.1" :max="videoLimits.duration" step="any" class="control" />
+                </UFormField>
+                <UFormField label="Frame per detik" name="fps">
+                  <USelect v-model="settings.fps" :items="numericItems(videoRates, ' FPS')" class="control" :disabled="busy" />
+                </UFormField>
+                <UFormField label="Lebar (px)" name="videoWidth">
+                  <UInput v-model.number="settings.videoWidth" type="number" min="16" :max="videoLimits.width" step="2" class="control" />
+                </UFormField>
+                <UFormField label="Tinggi (px)" name="videoHeight">
+                  <UInput v-model.number="settings.videoHeight" type="number" min="16" :max="videoLimits.height" step="2" class="control" />
+                </UFormField>
+                <UFormField v-if="settings.pattern !== 'Bilah warna'" label="Warna video" name="videoColor">
+                  <UInput v-model="settings.videoColor" type="color" class="control" />
                 </UFormField>
               </template>
               <template v-else-if="settings.category === 'image'">
@@ -328,11 +403,17 @@ onMounted(async () => {
             <p v-else-if="needsDisk(settings)" class="size-note">File besar ditulis bertahap. Kapasitas mengikuti ruang yang disediakan browser.</p>
             <div class="quick-preview">
               <span class="preview-icon"><UIcon name="i-lucide-file-output" /></span>
-              <div><strong>{{ filename(settings) }}</strong><span>{{ settings.category === 'binary' ? 'Raw · ukuran presisi' : 'Valid · ukuran alami' }}</span></div>
+              <div><strong>{{ filename(singleFile) }}</strong><span>{{ settings.category === 'binary' ? 'Raw · ukuran presisi' : 'Valid · ukuran alami' }}</span></div>
               <span class="preview-size">{{ error ? '—' : knownSize === null ? 'Setelah encoding' : (settings.category === 'dataset' ? '≈ ' : '') + byteLabel(knownSize) }}</span>
             </div>
             <UButton type="submit" icon="i-lucide-hammer" :disabled="!hydrated || Boolean(error)" class="generate-button">Buat file</UButton>
           </form>
+        </template>
+
+        <template #package>
+          <PackageBuilder v-model="packageDraft" :disabled="!hydrated || busy" :unavailable="packageUnavailable"
+            :supported="packageFormatSupported" @generate="submitPackage"
+          />
         </template>
 
         <template #progress>
@@ -345,6 +426,7 @@ onMounted(async () => {
             </section>
             <UButton v-if="busy" type="button" variant="outline" color="neutral" icon="i-lucide-square" @click="cancel">Batalkan pekerjaan</UButton>
             <UButton v-else-if="job.result" type="button" icon="i-lucide-folder-open" @click="openApp('storage')">Buka Storage</UButton>
+            <UButton v-else-if="job.package" type="button" icon="i-lucide-package" @click="openApp('package')">Kembali ke Paket</UButton>
             <UButton v-else type="button" icon="i-lucide-file-plus" @click="orderWithMochi">Pesan file ke Mochi</UButton>
           </div>
         </template>

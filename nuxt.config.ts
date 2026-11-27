@@ -5,7 +5,7 @@ export default defineNuxtConfig({
   icon: {
     clientBundle: {
       scan: true,
-      icons: ['lucide:binary', 'lucide:audio-lines', 'lucide:image', 'lucide:file-text', 'lucide:table-2'],
+      icons: ['lucide:binary', 'lucide:audio-lines', 'lucide:video', 'lucide:image', 'lucide:file-text', 'lucide:table-2'],
     },
     fallbackToApi: false,
   },

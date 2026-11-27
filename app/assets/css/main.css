@@ -65,7 +65,7 @@ button:disabled { cursor: default; }
 .text-preview, .table-preview { margin-block: 9px; padding: 10px; max-height: 245px; overflow: auto; background: #f6efe7; border-radius: 7px; font-size: 13px; }
 .text-preview { white-space: pre-wrap; overflow-wrap: anywhere; }
 .table-preview th, .table-preview td { text-align: left; padding: 5px 8px; border-bottom: 1px solid #ded0c5; white-space: nowrap; }
-.image-preview, audio { display: block; max-width: 100%; max-height: 340px; margin-block: 10px; }
+.image-preview, .video-preview, audio { display: block; max-width: 100%; max-height: 340px; margin-block: 10px; }
 .audio-preview { margin-block: 10px; }
 .waveform { display: flex; align-items: center; gap: 2px; height: 48px; border-radius: 7px; padding: 5px; width: min(100%, 300px); background: #f1e7fa; }
 .waveform span { flex: 1; border-radius: 1px; background: #7952b8; }
@@ -256,6 +256,11 @@ button:disabled { cursor: default; }
 .phone-content .preview-icon { display: none; }
 .phone-content .preview-size { max-width: 80px; }
 .phone-app-stack { display: grid; gap: 10px; min-width: 0; }
+.package-config { display: grid; gap: 10px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.package-config .package-card { gap: 8px; min-width: 0; }
+.package-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; min-width: 0; }
+.package-wide { grid-column: 1 / -1; }
+.package-row-actions { align-items: end; justify-items: start; }
 .phone-card { display: grid; gap: 5px; padding: 10px; border: 1px solid #ddd0e4; border-radius: 8px; background: #f9f1fb; }
 .phone-card strong, .phone-section-title { color: var(--ink); font-size: .875rem; font-weight: 800; }
 .phone-card p, .phone-card small { color: var(--muted); font-size: .8rem; }

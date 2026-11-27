@@ -90,6 +90,10 @@ export async function verify(blob: Blob, s: Settings, progress: Progress = () =>
   if (s.category === 'binary' && blob.size !== targetBytes(s)) throw new Error('Ukuran byte tidak sesuai.')
   if (s.category === 'audio') metadata = await inspectAudio(blob, s, head)
   if (s.category === 'image') metadata = await inspectImage(blob, s, head)
+  if (s.category === 'video') {
+    const { inspectVideo } = await import('./video')
+    metadata = await inspectVideo(blob, s)
+  }
   const isPdf = s.format === 'PDF'
   const isDocx = s.format === 'DOCX'
   if (isPdf) {

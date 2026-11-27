@@ -1,5 +1,5 @@
 ﻿<script lang="ts">
-export type PhoneApp = 'home' | 'order' | 'progress' | 'storage' | 'settings' | 'team'
+export type PhoneApp = 'home' | 'order' | 'package' | 'progress' | 'storage' | 'settings' | 'team'
 </script>
 
 <script setup lang="ts">
@@ -14,6 +14,7 @@ const props = defineProps<{
 const emit = defineEmits<{ navigate: [screen: PhoneApp], close: [] }>()
 const apps = [
   { id: 'order', title: 'Pesan file', icon: 'i-lucide-file-plus', color: 'lilac' },
+  { id: 'package', title: 'Paket', icon: 'i-lucide-package', color: 'blue' },
   { id: 'progress', title: 'Progres', icon: 'i-lucide-activity', color: 'mint' },
   { id: 'storage', title: 'Storage', icon: 'i-lucide-folder-open', color: 'gold' },
   { id: 'team', title: 'Staf', icon: 'i-lucide-users-round', color: 'blue' },
@@ -93,7 +94,9 @@ defineExpose({ focusScreen })
             <span><strong>{{ busy || hasResult ? status : 'Pesanan baru' }}</strong><small>{{ hasResult ? 'Buka Storage' : busy ? 'Lihat progres' : 'Kirim tugas ke Mochi' }}</small></span>
           </button>
         </template>
-        <slot v-else :name="screen" />
+        <div v-else :key="screen">
+          <slot :name="screen" />
+        </div>
       </div>
 
       <footer class="phone-footer">

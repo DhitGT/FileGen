@@ -1,6 +1,7 @@
 import { toRaw } from 'vue'
 import { needsDisk, validate, type JobEvent, type Settings } from '../lib/generation'
 import { markDiskDownload, openDiskTarget, removeDiskTarget, type DiskTarget } from '../lib/disk-output'
+import type { PackageRequest } from '../lib/package'
 
 export function useGenerationJob() {
   const job = shallowRef<JobEvent>({ id: '', stage: 'idle', progress: null })
@@ -31,22 +32,23 @@ export function useGenerationJob() {
     job.value = event
     for (const listener of listeners) listener(event)
   }
-  async function start(settings: Settings) {
+  async function start(request: Settings | PackageRequest) {
     if (busy.value) return
     clearUrl()
     clearDisk()
     const id = crypto.randomUUID()
-    update({ id, stage: 'validating', progress: null })
+    const archive = 'files' in request ? request : undefined
+    const input = 'files' in request ? undefined : { ...toRaw(request) }
+    update({ id, stage: 'validating', progress: null, package: Boolean(archive) })
     function fail(error: string) {
       releaseWorker()
       clearDisk()
-      update({ id, stage: 'failed', progress: null, error })
+      update({ id, stage: 'failed', progress: null, error, package: Boolean(archive) })
     }
-    const input = { ...toRaw(settings) }
-    const error = validate(input)
+    const error = input && validate(input)
     if (error) { fail(error); return }
     try {
-      const disk = needsDisk(input) ? await openDiskTarget(id, input) : undefined
+      const disk = input && needsDisk(input) ? await openDiskTarget(id, input) : undefined
       if (job.value.id !== id || !busy.value) {
         if (disk) {
           disk.release()
@@ -66,8 +68,8 @@ export function useGenerationJob() {
       }
       current.onerror = () => { if (worker === current) fail('Worker gagal dimuat atau berhenti.') }
       current.onmessageerror = () => { if (worker === current) fail('Hasil dari worker tidak bisa dibaca.') }
-      if (!disk) timeout = setTimeout(() => fail('Pekerjaan melampaui batas waktu 60 detik.'), 60_000)
-      current.postMessage({ id, settings: input, disk: disk?.handle })
+      if (!disk && !archive) timeout = setTimeout(() => fail('Pekerjaan melampaui batas waktu 60 detik.'), 60_000)
+      current.postMessage(archive ? { id, archive } : { id, settings: input, disk: disk?.handle })
     } catch (cause) {
       if (job.value.id === id && busy.value) fail(cause instanceof Error ? cause.message : 'Browser tidak dapat menyiapkan pekerjaan.')
     }
@@ -102,7 +104,7 @@ export function useGenerationJob() {
       releaseWorker()
       clearDisk()
     }
-    update({ id, stage: 'cancelled', progress: null })
+    update({ id, stage: 'cancelled', progress: null, package: job.value.package })
   }
   function subscribe(listener: (event: JobEvent) => void) {
     listeners.add(listener)

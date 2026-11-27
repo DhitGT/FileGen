@@ -55,6 +55,7 @@ export interface Settings {
   videoDuration: number
   videoWidth: number
   videoHeight: number
+  videoColor: string
   fps: number
   rate: number
   channels: number
@@ -78,13 +79,14 @@ export const defaults: Settings = {
   category: 'binary', format: 'BIN', name: 'dummy-file', extension: 'test',
   pattern: 'Nol', amount: 10, unit: 'MB', hex: 'CA FE', seed: 'filegen',
   duration: 5, rate: 44100, channels: 2, depth: 16, frequency: 440, volume: 30, title: '',
-  videoDuration: 5, videoWidth: 1280, videoHeight: 720, fps: 24,
+  videoDuration: 5, videoWidth: 1280, videoHeight: 720, videoColor: '#7c59bf', fps: 24,
   width: 1280, height: 720, quality: 90, color: '#7c59bf', transparent: false,
   text: 'File dummy dari FileGen Office.', characters: 1000,
   rows: 1000, columns: 5, nulls: 0, duplicates: 0,
 }
 export interface Inspection {
   filename: string
+  entries?: { filename: string, size: number }[]
   mime: string
   signature: string
   size: number
@@ -111,6 +113,7 @@ export interface JobEvent {
   stage: Stage
   progress: number | null
   completedUnits?: number
+  package?: boolean
   result?: Inspection
   error?: string
 }
@@ -179,6 +182,7 @@ export function filename(s: Settings) {
   const stem = base.toLowerCase().endsWith('.' + ext) ? base.slice(0, -ext.length - 1) : base
   return (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(stem) ? '_' : '') + (stem || 'dummy-file') + '.' + ext
 }
+export const automaticName = (prefix: string) => `${prefix}-${crypto.randomUUID().slice(0, 13)}`
 export function validate(s: Settings): string | null {
   const between = (n: number, min: number, max: number) => Number.isFinite(n) && n >= min && n <= max
   const integer = (n: number, min: number, max: number) => Number.isInteger(n) && between(n, min, max)
@@ -204,6 +208,7 @@ export function validate(s: Settings): string | null {
     if (!between(s.videoDuration, .1, videoLimits.duration) || !videoRates.includes(s.fps)) return 'Atur durasi video antara 0,1 dan 30 detik serta pilih FPS yang tersedia.'
     if (!integer(s.videoWidth, 16, videoLimits.width) || !integer(s.videoHeight, 16, videoLimits.height) || s.videoWidth % 2 || s.videoHeight % 2)
       return 'Gunakan resolusi genap dari 16 × 16 hingga 1920 × 1080 piksel.'
+    if (!/^#[a-f\d]{6}$/i.test(s.videoColor)) return 'Periksa warna video.'
   }
   if (s.category === 'image') {
     if (!integer(s.width, 1, 4096) || !integer(s.height, 1, 4096) || s.width * s.height > 16_777_216) return 'Lebar dan tinggi harus antara 1–4.096 piksel.'
