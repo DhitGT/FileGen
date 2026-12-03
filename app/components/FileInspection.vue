@@ -5,6 +5,21 @@ const emit = defineEmits<{ download: [] }>()
 const showHex = ref(false)
 const playbackError = ref(false)
 watch(() => props.url, () => { showHex.value = false; playbackError.value = false })
+const folders = computed(() => {
+  const groups = new Map<string, { name: string, size: number }[]>()
+  for (const entry of props.result?.entries ?? []) {
+    const separator = entry.filename.lastIndexOf('/')
+    const folder = separator < 0 ? '' : entry.filename.slice(0, separator)
+    const files = groups.get(folder) ?? []
+    files.push({ name: entry.filename.slice(separator + 1), size: entry.size })
+    groups.set(folder, files)
+  }
+  return Array.from(groups, ([path, files]) => ({
+    path,
+    label: path ? path.charAt(0).toUpperCase() + path.slice(1) : 'File dalam ZIP',
+    files,
+  }))
+})
 const output = computed(() => {
   const file = props.result
   if (!file) return []
@@ -25,7 +40,6 @@ const output = computed(() => {
   if (file.title) metadata.push(['Judul metadata', file.title])
   if (file.pages !== undefined) metadata.push(['Halaman', String(file.pages)])
   if (file.rows !== undefined) metadata.push(['Baris data', file.rows.toLocaleString('id-ID')])
-  if (file.entries) metadata.push(['Isi paket', `${file.entries.length} file`])
   return metadata
 })
 </script>
@@ -38,7 +52,27 @@ const output = computed(() => {
     </div>
     <div v-else class="result-body">
       <UButton :href="url" :download="result.filename" icon="i-lucide-download" class="download-button" @click="emit('download')">{{ result.entries ? 'Unduh ZIP' : 'Unduh file' }}</UButton>
-      <div class="file-line">
+      <details v-if="result.entries" :key="url" class="package-disclosure package-result-card" open>
+        <summary class="package-card-heading">
+          <span class="package-card-icon"><UIcon name="i-lucide-package" aria-hidden="true" /></span>
+          <span class="package-card-copy">
+            <strong>{{ result.filename }}</strong>
+            <span>{{ result.entries.length }} file · {{ byteLabel(result.size) }} · Terverifikasi</span>
+          </span>
+          <UIcon name="i-lucide-chevron-down" class="package-card-chevron" aria-hidden="true" />
+        </summary>
+        <div class="package-card-content package-folder-grid">
+          <PackageFolderCard v-for="folder in folders" :key="folder.path" :title="folder.label" :description="`${folder.files.length} file`">
+            <ul class="package-entries" :aria-label="`Isi folder ${folder.label}`">
+              <li v-for="file in folder.files" :key="file.name">
+                <span :title="file.name">{{ file.name }}</span>
+                <small>{{ byteLabel(file.size) }}</small>
+              </li>
+            </ul>
+          </PackageFolderCard>
+        </div>
+      </details>
+      <div v-else class="file-line">
         <UIcon name="i-lucide-file-check-2" />
         <strong>{{ result.filename }}</strong>
         <span>{{ byteLabel(result.size) }}</span>
@@ -48,13 +82,7 @@ const output = computed(() => {
         <div v-for="[label, value] in output" :key="label"><dt>{{ label }}</dt><dd>{{ value }}</dd></div>
         <div class="digest"><dt>SHA-256</dt><dd>{{ result.sha256 }}</dd></div>
       </dl>
-      <ul v-if="result.entries" class="package-entries" aria-label="Daftar file dalam ZIP">
-        <li v-for="entry in result.entries" :key="entry.filename">
-          <span :title="entry.filename">{{ entry.filename }}</span>
-          <small>{{ byteLabel(entry.size) }}</small>
-        </li>
-      </ul>
-      <div v-else-if="result.table?.length" class="table-preview">
+      <div v-if="result.table?.length" class="table-preview">
         <table aria-label="Pratinjau hingga tujuh baris data">
           <thead><tr><th v-for="(cell, i) in result.table[0]" :key="i" scope="col">{{ cell }}</th></tr></thead>
           <tbody><tr v-for="(row, i) in result.table.slice(1)" :key="i"><td v-for="(cell, j) in row" :key="j">{{ cell }}</td></tr></tbody>
@@ -72,7 +100,10 @@ const output = computed(() => {
         <video v-if="!playbackError" :key="url" class="video-preview" controls playsinline :src="url" preload="metadata" aria-label="Pratinjau video" @error="playbackError = true" />
         <p v-else class="size-note">Putar file dengan pemutar yang mendukung format ini setelah diunduh.</p>
       </div>
-      <img v-else-if="result.mime.startsWith('image/')" class="image-preview" :src="url" alt="Pratinjau gambar hasil generator">
+      <template v-else-if="result.mime.startsWith('image/')">
+        <img v-if="!playbackError" :key="url" class="image-preview" :src="url" alt="Pratinjau gambar hasil generator" @error="playbackError = true">
+        <p v-else class="size-note">Unduh file untuk membukanya di aplikasi yang mendukung format ini.</p>
+      </template>
       <UButton variant="outline" color="neutral" icon="i-lucide-binary" :aria-expanded="showHex" @click="showHex = !showHex">Pratinjau hex</UButton>
       <pre v-if="showHex" class="text-preview">{{ result.hex || 'File kosong.' }}</pre>
     </div>
@@ -80,8 +111,9 @@ const output = computed(() => {
 </template>
 
 <style scoped>
-.package-entries { display: grid; gap: 6px; max-height: 180px; overflow: auto; font-size: .78rem; }
-.package-entries li { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
+.package-entries { display: grid; max-height: 20rem; margin: 0; padding: .3rem 1rem; overflow: auto; font-size: .875rem; }
+.package-entries li { display: flex; align-items: baseline; justify-content: space-between; gap: .75rem; padding-block: .6rem; }
+.package-entries li + li { border-block-start: 1px solid var(--line); }
 .package-entries span { min-width: 0; overflow-wrap: anywhere; }
 .package-entries small { flex-shrink: 0; color: var(--muted); }
 </style>

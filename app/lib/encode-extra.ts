@@ -36,8 +36,14 @@ export async function encodeImage(s: Settings, progress: Progress, encoding: () 
     encoding()
     return svgImage(s)
   }
-  const canvas = drawImage(s.format === 'BMP' ? { ...s, transparent: false } : s, progress)
+  const raster = s.format === 'JPG' ? { ...s, format: 'JPEG' }
+    : s.format === 'BMP' ? { ...s, transparent: false } : s
+  const canvas = drawImage(raster, progress)
   encoding()
+  if (s.format === 'TIFF' || s.format === 'HEIC') {
+    const { encodeSpecialImage } = await import('./special-image')
+    return encodeSpecialImage(canvas, s)
+  }
   if (s.format === 'BMP') {
     const { width, height } = canvas
     const context = canvas.getContext('2d')!

@@ -24,17 +24,32 @@ const heading = ref<HTMLElement>()
 const content = ref<HTMLElement>()
 const current = computed(() => apps.find(app => app.id === props.screen))
 const clock = ref('')
+const viewportLandscape = ref(false)
+const landscapeOverride = ref<boolean>()
+const landscape = computed(() => landscapeOverride.value ?? (props.compact && viewportLandscape.value))
+let orientation: MediaQueryList | undefined
 let clockTimer: ReturnType<typeof setInterval> | undefined
 
 function updateClock() {
   clock.value = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).replace('.', ':')
 }
 
+function updateOrientation() {
+  viewportLandscape.value = orientation?.matches ?? false
+  landscapeOverride.value = undefined
+}
+
 onMounted(() => {
+  orientation = matchMedia('(orientation: landscape)')
+  updateOrientation()
+  orientation.addEventListener('change', updateOrientation)
   updateClock()
   clockTimer = setInterval(updateClock, 15_000)
 })
-onBeforeUnmount(() => clearInterval(clockTimer))
+onBeforeUnmount(() => {
+  orientation?.removeEventListener('change', updateOrientation)
+  clearInterval(clockTimer)
+})
 watch(() => props.screen, () => content.value?.scrollTo(0, 0), { flush: 'post' })
 
 function focusScreen() {
@@ -57,7 +72,7 @@ defineExpose({ focusScreen })
 </script>
 
 <template>
-  <div class="phone-rail" :class="{ 'phone-open': open }">
+  <div class="phone-rail" :class="{ 'phone-open': open, 'phone-landscape': landscape }">
     <button v-if="compact && open" type="button" class="phone-backdrop" tabindex="-1" aria-hidden="true" @click="emit('close')" />
     <aside
       id="boss-phone" class="boss-phone" :class="{ 'phone-home': screen === 'home' }"
@@ -67,10 +82,17 @@ defineExpose({ focusScreen })
       <div class="phone-statusbar">
         <span>{{ clock || '–:–' }}</span>
         <span class="phone-speaker" aria-hidden="true" />
-        <button v-if="compact" type="button" class="phone-close" aria-label="Tutup HP" @click="emit('close')">
-          <UIcon name="i-lucide-x" aria-hidden="true" />
-        </button>
-        <UIcon v-else name="i-lucide-battery-full" aria-hidden="true" />
+        <div class="phone-status-actions">
+          <button type="button" aria-label="Mode landscape" :aria-pressed="landscape"
+            :title="landscape ? 'Kembali ke portrait' : 'Perlebar HP ke landscape'" @click="landscapeOverride = !landscape"
+          >
+            <UIcon :name="landscape ? 'i-lucide-smartphone' : 'i-lucide-rectangle-horizontal'" aria-hidden="true" />
+          </button>
+          <button v-if="compact" type="button" aria-label="Tutup HP" @click="emit('close')">
+            <UIcon name="i-lucide-x" aria-hidden="true" />
+          </button>
+          <UIcon v-else name="i-lucide-battery-full" aria-hidden="true" />
+        </div>
       </div>
 
       <header v-if="current" class="phone-app-header">
@@ -108,11 +130,12 @@ defineExpose({ focusScreen })
 
 <style scoped>
 .phone-rail {
-  grid-row: 1 / -1; grid-column: 2; display: grid; align-items: center;
+  grid-row: 1 / -1; grid-column: 2; display: grid; grid-template-rows: minmax(0, 1fr); align-items: center;
   padding: 15px 16px 15px 0; min-height: 0; z-index: 3;
 }
 .boss-phone {
   --phone-screen: #fffbf6;
+  container: boss-phone / inline-size;
   display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto;
   width: 100%; height: min(100%, 504px); min-height: 0;
   border: 6px solid #1a1424; border-radius: 27px;
@@ -127,13 +150,13 @@ defineExpose({ focusScreen })
   position: relative; display: flex; align-items: center; justify-content: space-between;
   padding: 0 13px; min-height: 37px; font: 700 .8rem var(--font-mono);
 }
-.phone-statusbar > span:last-child { font-size: 1rem; }
+.phone-status-actions { display: flex; align-items: center; font-size: 1rem; }
 .phone-speaker {
   position: absolute; top: 9px; left: 50%; translate: -50%;
   width: 53px; height: 12px; border-radius: 8px; background: #1a1424;
 }
-.phone-close, .phone-app-header button { display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: 6px; font-size: 1.25rem; }
-.phone-close:hover, .phone-app-header button:hover { background: #80688f33; }
+.phone-status-actions button, .phone-app-header button { display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: 6px; font-size: 1.25rem; }
+.phone-status-actions button:hover, .phone-app-header button:hover { background: #80688f33; }
 .phone-app-header { min-height: 42px; display: flex; align-items: center; gap: 2px; padding: 0 8px; border-bottom: 1px solid #ded2e5; }
 .phone-app-header h2 { font-size: 1rem; font-weight: 800; }
 .phone-content { grid-row: 3; min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 14px 12px; scrollbar-width: thin; }
@@ -164,11 +187,18 @@ defineExpose({ focusScreen })
 .phone-footer span { width: 67px; height: 4px; border-radius: 4px; background: #7c6989; }
 .phone-home .phone-footer span { background: #e5cee7; }
 .boss-phone:not(.phone-home) :focus-visible { outline-color: #73449d; }
+.phone-landscape .boss-phone { height: min(100%, 560px); }
+
+@container boss-phone (min-width: 460px) {
+  .phone-apps { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+}
 
 @media (max-width: 1099px) {
   .phone-rail { display: none; position: fixed; z-index: 8; inset: 0; padding: 12px; justify-items: end; }
   .phone-rail.phone-open { display: grid; }
   .phone-backdrop { position: absolute; inset: 0; background: #1b142bb8; }
   .boss-phone { position: relative; width: min(100%, 258px); }
+  .phone-landscape { justify-items: center; }
+  .phone-landscape .boss-phone { width: min(100%, 680px); }
 }
 </style>

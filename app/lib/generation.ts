@@ -7,15 +7,19 @@ export const memoryBytes = 64 * units.MiB
 export const uint32Max = 0xffffffff
 export const maxRows = Math.floor(Number.MAX_SAFE_INTEGER / 2048)
 export const maxDocumentCharacters = Math.floor(Number.MAX_SAFE_INTEGER / 8)
-export const nativeImages = ['PNG', 'JPEG', 'WebP', 'AVIF']
-export const videoFormats = ['WebM', 'MP4']
+export const nativeImages = ['PNG', 'JPEG', 'JPG', 'WebP', 'AVIF']
+export const videoFormats = ['WebM', 'MP4', 'AVI', 'MOV', 'MKV']
+const compressedAudioRates: Record<string, number> = { MP3: 44100, M4A: 48000, AMR: 8000, OGG: 48000 }
+export const compressedAudioRate = (format: string): number | undefined => compressedAudioRates[format]
+export const audioChannelCount = (s: Settings) => s.format === 'AMR' ? 1 : s.channels
+export const compressedAudioDuration = 300
 export const videoRates = [15, 24, 30]
 export const videoLimits = { width: 1920, height: 1080, duration: 30 }
 export const catalog = {
   binary: { label: 'Biner', icon: 'binary', formats: ['BIN', 'DAT', 'RAW', 'IMG', 'DMP', 'BLOB', 'PAD', 'Kustom'] },
-  audio: { label: 'Audio', icon: 'audio-lines', formats: ['WAV', 'RF64', 'AIFF', 'AU'] },
+  audio: { label: 'Audio', icon: 'audio-lines', formats: ['WAV', 'RF64', 'AIFF', 'AU', 'MP3', 'M4A', 'AMR', 'OGG'] },
   video: { label: 'Video', icon: 'video', formats: videoFormats },
-  image: { label: 'Gambar', icon: 'image', formats: ['PNG', 'JPEG', 'WebP', 'GIF', 'BMP', 'SVG', 'AVIF'] },
+  image: { label: 'Gambar', icon: 'image', formats: ['PNG', 'JPEG', 'JPG', 'WebP', 'GIF', 'BMP', 'HEIC', 'SVG', 'TIFF', 'AVIF'] },
   document: { label: 'Dokumen', icon: 'file-text', formats: ['TXT', 'MD', 'RTF', 'HTML', 'PDF', 'DOCX'] },
   dataset: { label: 'Dataset', icon: 'table-2', formats: ['CSV', 'TSV', 'JSON', 'JSONL', 'XML', 'SQL'] },
 }
@@ -29,8 +33,10 @@ export const patterns: Record<Category, string[]> = {
 }
 export const mimeTypes: Record<string, string> = {
   WAV: 'audio/wav', RF64: 'audio/wav', AIFF: 'audio/aiff', AU: 'audio/basic',
-  WebM: 'video/webm', MP4: 'video/mp4',
-  PNG: 'image/png', JPEG: 'image/jpeg', WebP: 'image/webp', AVIF: 'image/avif',
+  MP3: 'audio/mpeg', M4A: 'audio/mp4', AMR: 'audio/amr', OGG: 'audio/ogg',
+  WebM: 'video/webm', MP4: 'video/mp4', AVI: 'video/x-msvideo', MOV: 'video/quicktime', MKV: 'video/x-matroska',
+  PNG: 'image/png', JPEG: 'image/jpeg', JPG: 'image/jpeg', WebP: 'image/webp', AVIF: 'image/avif',
+  HEIC: 'image/heic', TIFF: 'image/tiff',
   GIF: 'image/gif', BMP: 'image/bmp', SVG: 'image/svg+xml',
   TXT: 'text/plain', MD: 'text/markdown', RTF: 'application/rtf', HTML: 'text/html',
   PDF: 'application/pdf', DOCX: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -142,7 +148,7 @@ export function targetBytes(s: Settings) {
 export function estimate(s: Settings): number | null {
   switch (s.category) {
     case 'binary': return targetBytes(s)
-    case 'audio': return audioSize(s)
+    case 'audio': return compressedAudioRate(s.format) ? null : audioSize(s)
     case 'document':
       if (s.format !== 'TXT' && s.format !== 'MD') return null
       if (s.pattern === 'Kosong') return 0
@@ -196,9 +202,10 @@ export function validate(s: Settings): string | null {
   }
   if (s.category === 'audio') {
     if (!Number.isFinite(s.duration) || s.duration < 0.01 || ![8000, 16000, 22050, 44100, 48000, 88200, 96000, 192000].includes(s.rate) || ![8, 16, 24, 32].includes(s.depth) || ![1, 2].includes(s.channels)) return 'Atur durasi minimal 0,01 detik dan pilih konfigurasi PCM yang tersedia.'
-    if (s.pattern === 'Uji stereo' && s.channels !== 2) return 'Uji stereo memerlukan 2 kanal.'
-    if (!between(s.volume, 0, 100) || !between(s.frequency, 1, s.rate / 2)) return 'Gunakan volume 0–100% dan frekuensi hingga setengah sample rate.'
+    if (s.pattern === 'Uji stereo' && audioChannelCount(s) !== 2) return 'Uji stereo memerlukan 2 kanal.'
+    if (!between(s.volume, 0, 100) || !between(s.frequency, 1, (compressedAudioRate(s.format) ?? s.rate) / 2)) return 'Gunakan volume 0–100% dan frekuensi hingga setengah sample rate.'
     if (s.title.length > 120 || /\0/.test(s.title)) return 'Gunakan judul metadata hingga 120 karakter.'
+    if (compressedAudioRate(s.format)) return s.duration > compressedAudioDuration ? 'Batasi audio terkompresi hingga 300 detik.' : null
     if (!Number.isSafeInteger(audioSize(s))) return 'Ukuran audio melebihi jangkauan angka presisi.'
     if (['WAV', 'AIFF'].includes(s.format) && audioSize(s) - 8 > uint32Max)
       return `${s.format} memakai kontainer 32-bit dengan batas sekitar 4 GiB. Pilih RF64 atau kurangi durasi.`
@@ -212,6 +219,7 @@ export function validate(s: Settings): string | null {
   }
   if (s.category === 'image') {
     if (!integer(s.width, 1, 4096) || !integer(s.height, 1, 4096) || s.width * s.height > 16_777_216) return 'Lebar dan tinggi harus antara 1–4.096 piksel.'
+    if (s.format === 'HEIC' && (s.width < 16 || s.height < 16)) return 'Gunakan ukuran HEIC minimal 16 × 16 piksel.'
     if (!integer(s.quality, 1, 100) || !/^#[a-f\d]{6}$/i.test(s.color)) return 'Periksa warna dan kualitas gambar.'
   }
   if (s.category === 'document') {

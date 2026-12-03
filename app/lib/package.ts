@@ -1,6 +1,7 @@
 import { catalog, defaults, estimate, memoryBytes, needsDisk, patterns, validate, type Category, type Settings } from './generation'
 
-export const packageCategories = Object.keys(catalog) as Category[]
+export const packageCategories = (Object.keys(catalog) as Category[])
+  .sort((first, second) => catalog[first].label.localeCompare(catalog[second].label, 'id'))
 export const maxPackageFiles = 100
 export const packageSizeError = 'Ukuran total satu paket ZIP maksimal 64 MiB.'
 export type PackagePreset = 'custom' | 'all' | Category
@@ -55,6 +56,7 @@ export function createPackageDraft(): PackageDraft {
 }
 
 export const formatKey = ({ category, format }: FormatChoice) => category + ':' + format
+export const packageFolder = (category: Category) => catalog[category].label.toLowerCase()
 export function templateFormats(preset: PackagePreset, supported: CanUseFormat): FormatChoice[] {
   if (preset === 'custom') return []
   return (preset === 'all' ? packageCategories : [preset]).flatMap(category =>
@@ -123,9 +125,13 @@ export function packageRequest(groups: FileGroup[], name: string, random = Math.
   const files: Settings[] = []
   for (const { choices, count } of groups) {
     for (let index = 0; index < count; index++) {
-      const settings = choices[Math.floor(random() * choices.length)]!
-      files.push({ ...settings, name: `${name}-${files.length + 1}-${settings.format.toLowerCase()}` })
+      files.push(choices[Math.floor(random() * choices.length)]!)
     }
   }
-  return { name: name + '.zip', files }
+  files.sort((first, second) => packageFolder(first.category).localeCompare(packageFolder(second.category), 'id')
+    || first.format.localeCompare(second.format, 'id'))
+  return {
+    name: name + '.zip',
+    files: files.map((settings, index) => ({ ...settings, name: `${name}-${index + 1}-${settings.format.toLowerCase()}` })),
+  }
 }

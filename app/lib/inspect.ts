@@ -1,5 +1,5 @@
 import { sha256 } from '@noble/hashes/sha2.js'
-import { mimeFor, targetBytes, type Inspection, type Settings } from './generation'
+import { compressedAudioRate, mimeFor, targetBytes, type Inspection, type Settings } from './generation'
 import type { Progress } from './encode'
 import { inspectAudio } from './inspect-audio'
 
@@ -61,6 +61,10 @@ function datasetParser(s: Settings) {
 }
 
 async function inspectImage(blob: Blob, s: Settings, head: Uint8Array<ArrayBuffer>) {
+  if (s.format === 'TIFF' || s.format === 'HEIC') {
+    const { inspectSpecialImage } = await import('./special-image')
+    return inspectSpecialImage(blob, s)
+  }
   const tag = (position: number, length: number) => String.fromCharCode(...head.subarray(position, position + length))
   if (s.format === 'SVG') {
     const svg = await blob.text()
@@ -69,7 +73,7 @@ async function inspectImage(blob: Blob, s: Settings, head: Uint8Array<ArrayBuffe
     return { signature: 'SVG / XML', width: s.width, height: s.height, codec: s.format }
   }
   const matches = s.format === 'PNG' ? hexOf(head.slice(0, 8)) === '89 50 4e 47 0d 0a 1a 0a'
-    : s.format === 'JPEG' ? hexOf(head.slice(0, 3)) === 'ff d8 ff'
+    : mimeFor(s.format) === 'image/jpeg' ? hexOf(head.slice(0, 3)) === 'ff d8 ff'
       : s.format === 'GIF' ? /^GIF8[79]a$/.test(tag(0, 6))
         : s.format === 'BMP' ? tag(0, 2) === 'BM' && new DataView(head.buffer).getUint32(2, true) === blob.size
           : s.format === 'AVIF' ? tag(4, 4) === 'ftyp' && /avi[fs]/.test(tag(8, 36))
@@ -88,7 +92,14 @@ export async function verify(blob: Blob, s: Settings, progress: Progress = () =>
   if (blob.type !== expectedMime) throw new Error('Encoder format ini tidak tersedia di browser.')
   let metadata: Partial<Inspection> = { signature: '—' }
   if (s.category === 'binary' && blob.size !== targetBytes(s)) throw new Error('Ukuran byte tidak sesuai.')
-  if (s.category === 'audio') metadata = await inspectAudio(blob, s, head)
+  if (s.category === 'audio') {
+    if (compressedAudioRate(s.format)) {
+      const { inspectCompressedAudio } = await import('./compressed-audio')
+      metadata = await inspectCompressedAudio(blob, s)
+    } else {
+      metadata = await inspectAudio(blob, s, head)
+    }
+  }
   if (s.category === 'image') metadata = await inspectImage(blob, s, head)
   if (s.category === 'video') {
     const { inspectVideo } = await import('./video')

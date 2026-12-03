@@ -1,9 +1,9 @@
 import { audioChunks, binaryChunks, datasetChunks, documentChunks, type Progress } from '../lib/encode'
 import { encodeImage, encodeRichDocument } from '../lib/encode-extra'
 import { writeDiskOutput } from '../lib/disk-output'
-import { filename, mimeFor, needsDisk, targetBytes, validate, type JobEvent, type Settings } from '../lib/generation'
+import { compressedAudioRate, filename, mimeFor, needsDisk, targetBytes, validate, type JobEvent, type Settings } from '../lib/generation'
 import { verify } from '../lib/inspect'
-import { maxPackageFiles, packageSizeError, type PackageRequest } from '../lib/package'
+import { maxPackageFiles, packageFolder, packageSizeError, type PackageRequest } from '../lib/package'
 
 type Request = { id: string, settings: Settings, disk?: FileSystemFileHandle } | { id: string, archive: PackageRequest } | { cancel: true }
 let cancellation: AbortController | undefined
@@ -13,6 +13,10 @@ async function generate(settings: Settings, progress: Progress, encoding: () => 
   if (settings.category === 'video') {
     const { encodeVideo } = await import('../lib/video')
     return encodeVideo(settings, progress, encoding, signal)
+  }
+  if (settings.category === 'audio' && compressedAudioRate(settings.format)) {
+    const { encodeCompressedAudio } = await import('../lib/compressed-audio')
+    return encodeCompressedAudio(settings, progress, encoding, signal)
   }
   if (settings.category === 'document' && ['PDF', 'DOCX'].includes(settings.format)) {
     encoding()
@@ -56,7 +60,7 @@ self.onmessage = async ({ data }: MessageEvent<Request>) => {
         emit('generating', { progress, completedUnits: entries.length })
       }
       for (const settings of files) {
-        const entry = filename(settings)
+        const entry = `${packageFolder(settings.category)}/${filename(settings)}`
         try {
           signal.throwIfAborted()
           const error = validate(settings)

@@ -1,15 +1,21 @@
-import { BlobSource, BufferTarget, CanvasSource, canEncodeVideo, Input, MP4, Mp4OutputFormat, Output, Quality, WEBM, WebMOutputFormat } from 'mediabunny'
+import { BlobSource, BufferTarget, CanvasSource, canEncodeVideo, Input, MATROSKA, MkvOutputFormat, MovOutputFormat, MP4, Mp4OutputFormat, Output, QTFF, Quality, WEBM, WebMOutputFormat } from 'mediabunny'
 import { mimeFor, videoFrames, type Settings } from './generation'
 import type { Progress } from './encode'
 
 const bars = ['#f5f5f5', '#ebd600', '#12d8d8', '#24c84e', '#de34cc', '#e73535', '#3754e8']
-const codecFor = (format: string) => format === 'MP4' ? 'avc' : 'vp8'
+const formats = {
+  MP4: { codec: 'avc', input: MP4, output: () => new Mp4OutputFormat(), signature: 'MP4 / ISOBMFF' },
+  MOV: { codec: 'avc', input: QTFF, output: () => new MovOutputFormat(), signature: 'QuickTime / MOV' },
+  MKV: { codec: 'vp8', input: MATROSKA, output: () => new MkvOutputFormat(), signature: 'EBML / Matroska' },
+  WebM: { codec: 'vp8', input: WEBM, output: () => new WebMOutputFormat(), signature: 'EBML / WebM' },
+} as const
 const qualityFor = (s: Settings) => new Quality({ bitrate: Math.max(250_000, Math.round(s.videoWidth * s.videoHeight * s.fps * .1)) })
 
 export async function supportsVideo(s: Settings, format: string) {
+  if (format === 'AVI') return typeof OffscreenCanvas !== 'undefined'
   if (typeof VideoEncoder === 'undefined' || typeof OffscreenCanvas === 'undefined') return false
   try {
-    return await canEncodeVideo(codecFor(format), {
+    return await canEncodeVideo(formats[format as keyof typeof formats].codec, {
       width: s.videoWidth, height: s.videoHeight, frameRate: s.fps, quality: qualityFor(s),
     })
   } catch {
@@ -43,9 +49,28 @@ export async function encodeVideo(s: Settings, progress: Progress, encoding: () 
   const canvas = new OffscreenCanvas(s.videoWidth, s.videoHeight)
   const ctx = canvas.getContext('2d', { alpha: false })
   if (!ctx) throw new Error('Browser tidak dapat menyiapkan kanvas video.')
+  if (s.format === 'AVI') {
+    const { muxAvi } = await import('./avi')
+    const total = videoFrames(s)
+    const frames: Blob[] = []
+    let bytes = 0
+    for (let frame = 0; frame < total; frame++) {
+      signal.throwIfAborted()
+      drawFrame(ctx, s, frame)
+      const jpeg = await canvas.convertToBlob({ type: 'image/jpeg', quality: .75 })
+      if (jpeg.type !== 'image/jpeg') throw new Error('Encoder JPEG untuk AVI tidak tersedia.')
+      bytes += jpeg.size
+      if (bytes > 256 * 1024 * 1024) throw new Error('Kurangi resolusi atau durasi AVI agar ukurannya di bawah 256 MiB.')
+      frames.push(jpeg)
+      progress(frame + 1, total)
+    }
+    encoding()
+    return muxAvi(frames, s)
+  }
+  const format = formats[s.format as keyof typeof formats]
   const target = new BufferTarget()
-  const output = new Output({ format: s.format === 'MP4' ? new Mp4OutputFormat() : new WebMOutputFormat(), target })
-  const source = new CanvasSource(canvas, { codec: codecFor(s.format), quality: qualityFor(s) })
+  const output = new Output({ format: format.output(), target })
+  const source = new CanvasSource(canvas, { codec: format.codec, quality: qualityFor(s) })
   output.addVideoTrack(source, { frameRate: s.fps })
   try {
     await output.start()
@@ -67,18 +92,23 @@ export async function encodeVideo(s: Settings, progress: Progress, encoding: () 
 }
 
 export async function inspectVideo(blob: Blob, s: Settings) {
-  const input = new Input({ source: new BlobSource(blob), formats: [WEBM, MP4] })
+  if (s.format === 'AVI') {
+    const { inspectAvi } = await import('./avi')
+    return inspectAvi(blob, s)
+  }
+  const format = formats[s.format as keyof typeof formats]
+  const input = new Input({ source: new BlobSource(blob), formats: [format.input] })
   try {
-    if (await input.getFormat() !== (s.format === 'MP4' ? MP4 : WEBM)) throw new Error('Kontainer video tidak sesuai.')
+    if (await input.getFormat() !== format.input) throw new Error('Kontainer video tidak sesuai.')
     const track = await input.getPrimaryVideoTrack()
     if (!track) throw new Error('Trek video tidak ditemukan.')
     const [width, height, duration, codec, stats] = await Promise.all([
       track.getDisplayWidth(), track.getDisplayHeight(), track.computeDuration(), track.getCodec(), track.computePacketStats(),
     ])
     if (width !== s.videoWidth || height !== s.videoHeight) throw new Error('Resolusi video tidak sesuai.')
-    if (stats.packetCount !== videoFrames(s) || codec !== codecFor(s.format)) throw new Error('Jumlah frame atau codec video tidak sesuai.')
+    if (stats.packetCount !== videoFrames(s) || codec !== format.codec) throw new Error('Jumlah frame atau codec video tidak sesuai.')
     if (!Number.isFinite(duration) || Math.abs(duration - videoFrames(s) / s.fps) > .005) throw new Error('Durasi video tidak sesuai.')
-    return { signature: s.format === 'MP4' ? 'MP4 / ISOBMFF' : 'EBML / WebM', width, height, duration, codec: codec === 'avc' ? 'H.264' : 'VP8', fps: s.fps }
+    return { signature: format.signature, width, height, duration, codec: codec === 'avc' ? 'H.264' : 'VP8', fps: s.fps }
   } finally {
     input.dispose()
   }

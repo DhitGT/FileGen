@@ -1,4 +1,4 @@
-# FileGen Office
+# FileGen
 
 Generator file dummy lokal dengan Nuxt 4, Vue 3, Nuxt UI, dan Tailwind CSS 4. Berawal dari MVP [PRD v1.4](PRD-Dummy-File-Generator-v1.4.md) dan mendukung format tambahan serta output berukuran besar.
 
@@ -18,9 +18,9 @@ Buka alamat localhost yang dicetak Nuxt. Jika disajikan dari host lain, gunakan 
 | Kategori | Format | Pengaturan |
 | --- | --- | --- |
 | Biner | BIN, DAT, RAW, IMG, DMP, BLOB, PAD, ekstensi data kustom | Ukuran presisi, zero-fill, byte acak dengan seed, pola berulang, hex kustom |
-| Audio | WAV, RF64 (.wav), AIFF, AU | Durasi dalam detik, menit, atau jam, hingga 32-bit PCM, kanal, sample rate, frekuensi, volume, judul, gelombang dan noise |
-| Video | WebM (VP8), MP4 (H.264) jika encoder tersedia | Durasi 0,1–30 detik, resolusi genap hingga 1920 × 1080, 15/24/30 FPS, bilah warna, kotak bergerak, atau warna solid |
-| Gambar | PNG, JPEG, WebP, GIF, BMP, SVG, AVIF jika encoder tersedia | Resolusi, pola, warna, teks, kualitas kompresi dan transparansi sesuai format |
+| Audio | WAV, RF64 (.wav), AIFF, AU, MP3, M4A (AAC), AMR (AMR-NB), OGG (Opus) | Durasi, kanal, frekuensi, volume, gelombang, dan noise. Sample rate dan bit depth dapat diatur untuk PCM. |
+| Video | WebM dan MKV (VP8), MP4 dan MOV (H.264), AVI (Motion JPEG) | Durasi 0,1–30 detik, resolusi genap hingga 1920 × 1080, 15/24/30 FPS, bilah warna, kotak bergerak, atau warna solid |
+| Gambar | JPG, JPEG, PNG, BMP, GIF, HEIC, SVG, TIFF, WebP, AVIF | Resolusi, pola, warna, teks, kualitas kompresi dan transparansi sesuai format |
 | Dokumen | TXT, MD, RTF, HTML, PDF, DOCX | Lorem ipsum, teks kustom, atau dokumen kosong |
 | Dataset | CSV, TSV, JSON, JSONL, XML, SQL | Hingga 20 kolom, seed, sel kosong dan baris duplikat |
 
@@ -30,11 +30,13 @@ Untuk audio 50 menit, pilih WAV dan masukkan `3000` detik atau `50` menit. Stere
 
 PDF dan DOCX menerima hingga 100.000 karakter. Font standar PDF memiliki cakupan karakter terbatas. DOCX atau TXT dapat menyimpan karakter Unicode tambahan.
 
-Kantor Canvas 2D mengikuti tahap pekerjaan aktual. Saat menunggu pekerjaan, staf memilih aktivitas sendiri dan mencari jalur ke lokasi yang tersedia. Animasi bisa dijeda dan mengikuti pengaturan pengurangan gerak sistem.
+Gunakan File tunggal untuk mengatur satu file atau Paket ZIP untuk menggabungkan beberapa file. Pilih format dan konten lewat kartu. Geser slider untuk mengatur nilai dengan cepat, atau edit angkanya secara langsung untuk nilai presisi. Panel status menampilkan tahap pembuatan dan tombol unduh. Buka Hasil untuk melihat metadata, SHA-256, dan pratinjau.
 
-Video dibuat tanpa suara. Durasi dibulatkan ke frame terdekat. Hasil dapat diputar dari Storage dan diunduh. Ketersediaan format mengikuti dukungan encoder WebCodecs di browser.
+Video dibuat tanpa suara. Durasi dibulatkan ke frame terdekat. Video dapat diputar di halaman Hasil. Ketersediaan format mengikuti dukungan encoder WebCodecs di browser.
 
-Arsip, mode corrupt, batch, preset, dan target ukuran untuk format valid berada di fase lanjutan.
+Audio terkompresi dibatasi 300 detik. AMR-NB menggunakan satu kanal pada 8 kHz dengan durasi dibulatkan ke frame 20 ms. OGG memerlukan dukungan encoding Opus. Pratinjau gambar dan pemutaran mengikuti dukungan format pada browser, termasuk untuk HEIC, TIFF, AVI, dan AMR.
+
+Paket ZIP mendukung campuran format dan template kategori, dengan ukuran arsip maksimum 64 MiB. Isi arsip diurutkan menurut kategori dan format. Buka kartu folder di halaman Hasil untuk melihat file dan ukurannya.
 
 ## Verifikasi
 
